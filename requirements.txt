@@ -4,6 +4,7 @@ scipy>=1.11
 streamlit>=1.40
 plotly>=5.20
 requests>=2.31
+python-dotenv>=1.0
 pyserial>=3.5
 pytest>=8.0
 py7zr>=0.21

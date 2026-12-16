@@ -44,8 +44,11 @@ base_kind = st.sidebar.selectbox("Compare against",
                                   "On/off thermostat (typical in older houses)"])
 w_unit = st.sidebar.number_input("Watts per m² per unit of heating input (estimate)", 0.0, 50.0, 5.0, 0.5)
 use_llm = st.sidebar.toggle("Phrase messages with an LLM", value=ex.llm_available(),
-                            help="Needs ANTHROPIC_API_KEY, or AQL_LLM_BASE_URL + AQL_LLM_API_KEY + AQL_LLM_MODEL "
-                                 "for any OpenAI compatible model. Every number is checked by the number guard.")
+                            help="Put a key in the .env file, then restart. ANTHROPIC_API_KEY, or "
+                                 "AQL_LLM_BASE_URL + AQL_LLM_API_KEY + AQL_LLM_MODEL. "
+                                 "Every number is checked by the number guard.")
+st.sidebar.caption("LLM: key found" if ex.llm_available() else "LLM: no key yet, the template is used")
+st.sidebar.caption("Telegram: ready" if ex.telegram_ready() else "Telegram: add the bot token and chat id to .env")
 
 
 # ---------------------------------------------------------------- cached work
@@ -250,6 +253,8 @@ with t4:
                     st.write(detail)
     st.markdown("**Number guard:** every number in a message must come from the controller's own facts. "
                 "If the language model invents or changes one, its message is thrown away.")
+    if st.button("Check Telegram connection"):
+        st.write(ex.telegram_check())
     with st.expander("Facts the message is allowed to use"):
         st.json(ex.public_facts(facts))
     b1, b2, b3 = st.columns(3)

@@ -14,10 +14,39 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import requests
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SECRET_KEYS = ("ANTHROPIC_API_KEY", "AQL_LLM_BASE_URL", "AQL_LLM_API_KEY", "AQL_LLM_MODEL",
+                "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+
+
+def load_local_env() -> None:
+    """Pull keys from .env or .streamlit/secrets.toml. A variable already set in the shell wins."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(_ROOT / ".env", override=False)
+    except ImportError:
+        pass
+    secrets = _ROOT / ".streamlit" / "secrets.toml"
+    if not secrets.is_file():
+        return
+    try:
+        import tomllib
+        data = tomllib.loads(secrets.read_text())
+    except Exception:
+        return
+    for key in _SECRET_KEYS:
+        val = data.get(key)
+        if val and not os.getenv(key):
+            os.environ[key] = str(val)
+
+
+load_local_env()
 
 CYRILLIC = re.compile("[\u0400-\u04FF]")   # any Cyrillic letter
 UZ_NAMES = {"Tashkent": "Toshkent", "Fergana": "Farg'ona", "Harrisburg": "Harrisburg",
@@ -209,15 +238,49 @@ def compose(f: dict, lang: str = "en", use_llm: bool = False):
             if ok:
                 return msg, "LLM, passed the number guard", None
             return tmpl, "template (LLM message rejected by the number guard)", {"rejected": msg, "bad": bad}
-        return tmpl, "template (no API key set)", None
+        if not llm_available():
+            return tmpl, "template (no API key in .env)", None
+        return tmpl, "template (LLM returned an empty message)", None
     return tmpl, "template", None
+
+
+def telegram_ready() -> bool:
+    return bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"))
+
+
+def telegram_check() -> str:
+    """Confirm the bot token with Telegram, then confirm the chat id, without sending a message."""
+    token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+    if not token:
+        return "No bot token yet. Add TELEGRAM_BOT_TOKEN to the .env file and restart the app."
+    try:
+        me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
+    except requests.RequestException as e:
+        return f"Could not reach Telegram ({type(e).__name__})."
+    if not me.ok:
+        return "Telegram rejected the bot token. In Telegram, open @BotFather and copy the token again."
+    username = me.json().get("result", {}).get("username", "bot")
+    if not chat_id:
+        return (f"Bot @{username} is valid. Chat id is still missing. Open your bot, press Start, "
+                "send it any message, then put TELEGRAM_CHAT_ID in .env.")
+    try:
+        chat = requests.get(f"https://api.telegram.org/bot{token}/getChat",
+                            params={"chat_id": chat_id}, timeout=15)
+    except requests.RequestException as e:
+        return f"Bot @{username} is valid, but the chat check failed ({type(e).__name__})."
+    if chat.ok:
+        info = chat.json().get("result", {})
+        who = info.get("first_name") or info.get("title") or info.get("username") or "your chat"
+        return f"Connected. Bot @{username} can message {who}."
+    return (f"Bot @{username} is valid, but that chat id was not found. Open the bot, press Start, "
+            "send any message, then try again.")
 
 
 def send_telegram(text: str, token: str | None = None, chat_id: str | None = None) -> str:
     token = token or os.getenv("TELEGRAM_BOT_TOKEN")
     chat_id = chat_id or os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
-        return "Telegram not configured (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)."
+        return "Telegram not configured. Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to the .env file, then restart the app."
     r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
                       data={"chat_id": chat_id, "text": text}, timeout=15)
     return "Sent to Telegram." if r.ok else f"Telegram error {r.status_code}: {r.text[:200]}"
